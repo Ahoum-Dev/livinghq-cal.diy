@@ -192,6 +192,7 @@ vi.mock("../signup/utils/getOrgUsernameFromEmail", () => ({
 }));
 
 vi.mock("next-auth/providers/azure-ad", () => ({ default: vi.fn() }));
+vi.mock("next-auth/providers/authentik", () => ({ default: vi.fn() }));
 vi.mock("next-auth/providers/credentials", () => ({ default: vi.fn(() => ({ id: "credentials" })) }));
 vi.mock("next-auth/providers/email", () => ({ default: vi.fn() }));
 vi.mock("next-auth/providers/google", () => ({ default: vi.fn() }));
@@ -455,7 +456,7 @@ describe("CredentialsProvider authorize", () => {
   });
 });
 
-describe("Azure AD signIn callback", () => {
+describe("OAuth signIn callback", () => {
   let getOptions: typeof import("./next-auth-options").getOptions;
   let signInCallback: NonNullable<ReturnType<typeof getOptions>["callbacks"]>["signIn"];
 
@@ -464,6 +465,7 @@ describe("Azure AD signIn callback", () => {
     mockGetIdentityProvider.mockImplementation((provider: string) => {
       const map: Record<string, string> = {
         "azure-ad": "AZUREAD",
+        authentik: "AUTHENTIK",
         google: "GOOGLE",
         saml: "SAML",
         "saml-idp": "SAML",
@@ -653,6 +655,64 @@ describe("Azure AD signIn callback", () => {
       } as any);
 
       expect(result).toBe("/auth/error?error=unverified-email");
+    });
+  });
+
+  describe("Authentik login", () => {
+    const params = {
+      user: { id: "stable-sub", email: "new@example.com", name: "New User", emailVerified: null },
+      account: { provider: "authentik", providerAccountId: "stable-sub", type: "oauth" as const },
+      credentials: undefined,
+      email: undefined,
+    };
+
+    it("rejects an unverified email", async () => {
+      const result = await signInCallback({
+        ...params,
+        user: { ...params.user, emailVerified: new Date() },
+        profile: { email_verified: false },
+      });
+      expect(result).toBe("/auth/error?error=unverified-email");
+      expect(mockPrismaUserCreate).not.toHaveBeenCalled();
+    });
+
+    it("creates a personal account keyed by the Authentik subject", async () => {
+      const result = await signInCallback({ ...params, profile: { email_verified: true } });
+      expect(result).toBe(true);
+      expect(mockPrismaUserCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            identityProvider: IdentityProvider.AUTHENTIK,
+            identityProviderId: "stable-sub",
+            email: "new@example.com",
+          }),
+        })
+      );
+    });
+
+    it("links an existing verified Cal.diy account", async () => {
+      mockPrismaUserFindFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 53,
+          email: "new@example.com",
+          emailVerified: new Date(),
+          identityProvider: IdentityProvider.CAL,
+          password: { hash: "hashed" },
+          twoFactorEnabled: false,
+        });
+
+      const result = await signInCallback({ ...params, profile: { email_verified: true } });
+      expect(result).toBe(true);
+      expect(mockPrismaUserUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            identityProvider: IdentityProvider.AUTHENTIK,
+            identityProviderId: "stable-sub",
+          }),
+        })
+      );
     });
   });
 

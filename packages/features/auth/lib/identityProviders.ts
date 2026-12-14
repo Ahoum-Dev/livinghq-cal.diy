@@ -6,6 +6,7 @@ import { IdentityProvider } from "@calcom/prisma/enums";
  */
 export const NEXTAUTH_TO_IDENTITY_PROVIDER: Record<string, IdentityProvider> = {
   "azure-ad": IdentityProvider.AZUREAD,
+  authentik: IdentityProvider.AUTHENTIK,
   google: IdentityProvider.GOOGLE,
   saml: IdentityProvider.SAML,
   "saml-idp": IdentityProvider.SAML,

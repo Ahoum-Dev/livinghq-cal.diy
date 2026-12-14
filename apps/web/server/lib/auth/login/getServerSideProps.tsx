@@ -88,6 +88,13 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     props: {
       csrfToken: await getCsrfToken(context),
       isGoogleLoginEnabled: IS_GOOGLE_LOGIN_ENABLED,
+      isAuthentikLoginEnabled:
+        process.env.AUTHENTIK_LOGIN_ENABLED === "true" &&
+        !!(
+          process.env.AUTHENTIK_CLIENT_ID &&
+          process.env.AUTHENTIK_CLIENT_SECRET &&
+          process.env.AUTHENTIK_ISSUER
+        ),
       isOutlookLoginEnabled: false,
       totpEmail,
     },
