@@ -44,6 +44,7 @@ import { OAuth2Client } from "googleapis-common";
 import type { Account, AuthOptions, Profile, Session, User } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import { encode } from "next-auth/jwt";
+import AuthentikProvider from "next-auth/providers/authentik";
 import AzureADProvider from "next-auth/providers/azure-ad";
 import CredentialsProvider from "next-auth/providers/credentials";
 import EmailProvider from "next-auth/providers/email";
@@ -100,6 +101,12 @@ const { client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET } =
   JSON.parse(GOOGLE_API_CREDENTIALS)?.web || {};
 const GOOGLE_LOGIN_ENABLED = process.env.GOOGLE_LOGIN_ENABLED === "true";
 const IS_GOOGLE_LOGIN_ENABLED = !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET && GOOGLE_LOGIN_ENABLED);
+const AUTHENTIK_CLIENT_ID = process.env.AUTHENTIK_CLIENT_ID || "";
+const AUTHENTIK_CLIENT_SECRET = process.env.AUTHENTIK_CLIENT_SECRET || "";
+const AUTHENTIK_ISSUER = (process.env.AUTHENTIK_ISSUER || "").replace(/\/+$/, "");
+const IS_AUTHENTIK_LOGIN_ENABLED =
+  process.env.AUTHENTIK_LOGIN_ENABLED === "true" &&
+  !!(AUTHENTIK_CLIENT_ID && AUTHENTIK_CLIENT_SECRET && AUTHENTIK_ISSUER);
 const ORGANIZATIONS_AUTOLINK =
   process.env.ORGANIZATIONS_AUTOLINK === "1" || process.env.ORGANIZATIONS_AUTOLINK === "true";
 
@@ -326,6 +333,17 @@ if (IS_GOOGLE_LOGIN_ENABLED) {
           prompt: "consent",
         },
       },
+    })
+  );
+}
+
+if (IS_AUTHENTIK_LOGIN_ENABLED) {
+  providers.push(
+    AuthentikProvider({
+      clientId: AUTHENTIK_CLIENT_ID,
+      clientSecret: AUTHENTIK_CLIENT_SECRET,
+      issuer: AUTHENTIK_ISSUER,
+      allowDangerousEmailAccountLinking: true,
     })
   );
 }
@@ -841,7 +859,10 @@ export const getOptions = ({
           return "/auth/error?error=unknown-provider";
         }
         // Use optional chaining for safety, especially with AdapterUser potentially having different structure initially.
-        const isEmailVerified = user.emailVerified || (profile as ExtendedOAuthProfile)?.email_verified;
+        const isEmailVerified =
+          idP === IdentityProvider.AUTHENTIK
+            ? (profile as ExtendedOAuthProfile)?.email_verified === true
+            : user.emailVerified || (profile as ExtendedOAuthProfile)?.email_verified;
 
         // For Azure AD, check xms_edov (Email Domain Owner Verified) claim
         // xms_edov returns inconsistent types: boolean for work/school, string "1" for personal accounts
@@ -864,7 +885,7 @@ export const getOptions = ({
         }
 
         if (!isEmailVerified && idP !== IdentityProvider.AZUREAD) {
-          log.error("Attention: SAML/Google User email is not verified in the IdP", safeStringify({ user }));
+          log.error("OAuth user email is not verified in the IdP", { provider: account.provider });
           return "/auth/error?error=unverified-email";
         }
 
@@ -1032,7 +1053,8 @@ export const getOptions = ({
             existingUserWithEmail.identityProvider === IdentityProvider.CAL &&
             (idP === IdentityProvider.GOOGLE ||
               idP === IdentityProvider.SAML ||
-              idP === IdentityProvider.AZUREAD)
+              idP === IdentityProvider.AZUREAD ||
+              idP === IdentityProvider.AUTHENTIK)
           ) {
             // Prevent account pre-hijacking: block OAuth linking for unverified accounts
             if (!existingUserWithEmail.emailVerified) {

@@ -6,7 +6,7 @@ describe("identityProviders", () => {
   describe("NEXTAUTH_TO_IDENTITY_PROVIDER", () => {
     it("contains exactly the expected mapping keys", () => {
       expect(Object.keys(NEXTAUTH_TO_IDENTITY_PROVIDER).sort()).toEqual(
-        ["azure-ad", "cal", "google", "saml", "saml-idp"].sort()
+        ["authentik", "azure-ad", "cal", "google", "saml", "saml-idp"].sort()
       );
     });
   });
@@ -14,6 +14,10 @@ describe("identityProviders", () => {
   describe("getIdentityProvider", () => {
     it("maps 'azure-ad' to AZUREAD", () => {
       expect(getIdentityProvider("azure-ad")).toBe(IdentityProvider.AZUREAD);
+    });
+
+    it("maps 'authentik' to AUTHENTIK", () => {
+      expect(getIdentityProvider("authentik")).toBe(IdentityProvider.AUTHENTIK);
     });
 
     it("maps 'google' to GOOGLE", () => {

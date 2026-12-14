@@ -1,0 +1,1 @@
+ALTER TYPE "IdentityProvider" ADD VALUE 'AUTHENTIK';

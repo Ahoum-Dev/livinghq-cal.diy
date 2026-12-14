@@ -1,0 +1,55 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: calendso
+      POSTGRES_USER: calendso
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_64_CALDB:?}
+    volumes:
+      - database-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U calendso -d calendso"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  calcom:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_WEBAPP_URL: https://calendar.livinghq.org
+        NEXT_PUBLIC_DISABLE_SIGNUP: "true"
+        DATABASE_URL: postgresql://calendso:build-only@database:5432/calendso
+        CALENDSO_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef
+        NEXTAUTH_SECRET: 0123456789abcdef0123456789abcdef
+    environment:
+      DATABASE_URL: postgresql://calendso:${SERVICE_PASSWORD_64_CALDB:?}@database:5432/calendso
+      DATABASE_DIRECT_URL: postgresql://calendso:${SERVICE_PASSWORD_64_CALDB:?}@database:5432/calendso
+      DATABASE_HOST: database
+      NEXT_PUBLIC_WEBAPP_URL: https://calendar.livinghq.org
+      NEXTAUTH_URL: https://calendar.livinghq.org
+      NEXT_PUBLIC_DISABLE_SIGNUP: "true"
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?}
+      CALENDSO_ENCRYPTION_KEY: ${CALENDSO_ENCRYPTION_KEY:?}
+      CRON_API_KEY: ${CRON_API_KEY:?}
+      AUTHENTIK_LOGIN_ENABLED: "true"
+      AUTHENTIK_ISSUER: ${AUTHENTIK_ISSUER:?}
+      AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID:?}
+      AUTHENTIK_CLIENT_SECRET: ${AUTHENTIK_CLIENT_SECRET:?}
+      GOOGLE_API_CREDENTIALS: ${GOOGLE_API_CREDENTIALS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Cal.diy}
+      EMAIL_SERVER_HOST: ${EMAIL_SERVER_HOST:-}
+      EMAIL_SERVER_PORT: ${EMAIL_SERVER_PORT:-587}
+      EMAIL_SERVER_USER: ${EMAIL_SERVER_USER:-}
+      EMAIL_SERVER_PASSWORD: ${EMAIL_SERVER_PASSWORD:-}
+      CALCOM_TELEMETRY_DISABLED: "1"
+    depends_on:
+      database:
+        condition: service_healthy
+    expose:
+      - "3000"
+
+volumes:
+  database-data:
