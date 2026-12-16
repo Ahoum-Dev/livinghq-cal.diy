@@ -102,6 +102,10 @@ export default function Login({
   isGoogleLoginEnabled,
   isAuthentikLoginEnabled,
   isOutlookLoginEnabled,
+  isLivingHQLoginEnabled,
+  livingHQWorkspace,
+  livingHQError,
+  showAdminLogin,
   totpEmail,
 }: PageProps) {
   const searchParams = useCompatSearchParams();
@@ -167,9 +171,12 @@ export default function Login({
     else setErrorMessage(errorMessages[res.error] || t("something_went_wrong"));
   };
 
-  const showSocialLogin = isGoogleLoginEnabled || isOutlookLoginEnabled || isAuthentikLoginEnabled;
+  const showSocialLogin =
+    !isLivingHQLoginEnabled && (isGoogleLoginEnabled || isOutlookLoginEnabled || isAuthentikLoginEnabled);
   const showSignupLink =
-    process.env.NEXT_PUBLIC_DISABLE_SIGNUP !== "true" && searchParams?.get("register") !== "false";
+    !isLivingHQLoginEnabled &&
+    process.env.NEXT_PUBLIC_DISABLE_SIGNUP !== "true" &&
+    searchParams?.get("register") !== "false";
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-default/80 px-4 py-10">
@@ -188,6 +195,32 @@ export default function Login({
             {twoFactorRequired ? t("2fa_code") : t("welcome_back_sign_in")}
           </p>
 
+          {/* LivingHQ: the only way in, besides the break-glass admin form (?admin=1) */}
+          {isLivingHQLoginEnabled && !twoFactorRequired && !showAdminLogin && (
+            <form method="get" action="/api/livinghq/start" className="space-y-4" data-testid="livinghq-login">
+              <Field>
+                <FieldLabel>{t("livinghq_workspace")}</FieldLabel>
+                <Input
+                  id="workspace"
+                  name="workspace"
+                  required
+                  autoComplete="organization"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  pattern="[a-z0-9][a-z0-9-]*"
+                  placeholder="neos"
+                  defaultValue={livingHQWorkspace || ""}
+                />
+                <p className="text-xs text-subtle">{t("livinghq_workspace_hint")}</p>
+              </Field>
+              {livingHQError && <Alert severity="error" title={t("livinghq_workspace_unknown")} />}
+              <Button type="submit" className="w-full">
+                {t("signin_with_livinghq")}
+              </Button>
+            </form>
+          )}
+
+          {showAdminLogin && (
           <FormProvider {...methods}>
             {/* Social Login Buttons */}
             {!twoFactorRequired && showSocialLogin && (
@@ -372,6 +405,7 @@ export default function Login({
               </div>
             )}
           </FormProvider>
+          )}
         </div>
 
         {/* Footer Links */}

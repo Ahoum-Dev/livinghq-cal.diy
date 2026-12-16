@@ -53,6 +53,17 @@ import type { Provider } from "next-auth/providers/index";
 import { getOrgUsernameFromEmail } from "../signup/utils/getOrgUsernameFromEmail";
 import { dub } from "./dub";
 import { ErrorCode } from "./ErrorCode";
+import {
+  consumeLaunchPass,
+  isLivingHQLoginEnabled,
+  LAUNCH_AUDIENCE,
+  LivingHQPassError,
+  type LivingHQDb,
+  memberFromClaims,
+  passwordLoginAllowed,
+  upsertMember,
+  verifyPass,
+} from "./livinghq";
 import CalComAdapter from "./next-auth-custom-adapter";
 import { verifyPassword } from "./verifyPassword";
 
@@ -162,6 +173,11 @@ export async function authorizeCredentials(
   if (!credentials) {
     console.error(`For some reason credentials are missing`);
     throw new Error(ErrorCode.InternalServerError);
+  }
+
+  // LivingHQ sign-in on: the password form is only for the one break-glass admin.
+  if (!passwordLoginAllowed(String(credentials.email ?? ""))) {
+    throw new Error(ErrorCode.IncorrectEmailPassword);
   }
 
   const userRepo = new UserRepository(prisma);
@@ -307,7 +323,44 @@ export const CalComCredentialsProvider = CredentialsProvider({
   authorize: authorizeCredentials,
 });
 
-const providers: Provider[] = [CalComCredentialsProvider];
+/**
+ * LivingHQ: a pass signed by a LivingHQ server (see ./livinghq.ts) opens a session for
+ * the person it names; the account is created or re-linked on the way in. An admin
+ * account signed in this way is an ordinary user here: admin rights only come with the
+ * break-glass password login (strong password + two-factor).
+ */
+export async function authorizeLivingHQ(
+  credentials: Record<"token", string> | undefined,
+  db: LivingHQDb = prisma as unknown as LivingHQDb
+): Promise<User | null> {
+  let claims;
+  try {
+    claims = verifyPass(String(credentials?.token ?? ""), LAUNCH_AUDIENCE);
+    await consumeLaunchPass(db, claims.jti, claims.exp);
+  } catch (err) {
+    log.warn("LivingHQ pass refused", { reason: err instanceof LivingHQPassError ? err.message : "error" });
+    throw new Error(ErrorCode.IncorrectEmailPassword);
+  }
+  await upsertMember(db, memberFromClaims(claims));
+  const user = await new UserRepository(prisma).findByEmailAndIncludeProfilesAndPassword({ email: claims.email });
+  if (!user) throw new Error(ErrorCode.IncorrectEmailPassword);
+  if (user.locked) throw new Error(ErrorCode.UserAccountLocked);
+  const role = user.role === UserPermissionRole.ADMIN ? UserPermissionRole.USER : user.role;
+  return AdapterUserPresenter.fromCalUser(user, role, checkIfUserBelongsToActiveTeam(user));
+}
+
+export const LivingHQCredentialsProvider = CredentialsProvider({
+  id: "livinghq",
+  name: "LivingHQ",
+  type: "credentials",
+  credentials: { token: { label: "LivingHQ pass", type: "text" } },
+  authorize: (credentials) => authorizeLivingHQ(credentials as Record<"token", string> | undefined),
+});
+
+const LIVINGHQ_LOGIN = isLivingHQLoginEnabled();
+const providers: Provider[] = LIVINGHQ_LOGIN
+  ? [CalComCredentialsProvider, LivingHQCredentialsProvider]
+  : [CalComCredentialsProvider];
 type SamlIdpUser = {
   id: number;
   userId: number;
@@ -374,7 +427,8 @@ if (OUTLOOK_LOGIN_ENABLED && OUTLOOK_CLIENT_ID && OUTLOOK_CLIENT_SECRET) {
   );
 }
 
-providers.push(
+// Magic links would let anyone with a mailbox in; with LivingHQ sign-in on there are none.
+if (!LIVINGHQ_LOGIN) providers.push(
   EmailProvider({
     type: "email",
     maxAge: 10 * 60 * 60, // Magic links are valid for 10 min only

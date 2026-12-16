@@ -1,5 +1,6 @@
 import process from "node:process";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
+import { isLivingHQLoginEnabled, WORKSPACE_COOKIE, WORKSPACE_KEY } from "@calcom/features/auth/lib/livinghq";
 import { WEBSITE_URL } from "@calcom/lib/constants";
 import { getSafeRedirectUrl } from "@calcom/lib/getSafeRedirectUrl";
 import prisma from "@calcom/prisma";
@@ -74,7 +75,13 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     };
   }
 
-  const userExists = await prisma.user.findFirst({ select: { id: true } });
+  const livingHQ = isLivingHQLoginEnabled();
+  // With LivingHQ sign-in, accounts appear as Console → People adds them, so "first run"
+  // means no admin yet (setup then only accepts LIVINGHQ_ADMIN_EMAIL).
+  const userExists = await prisma.user.findFirst({
+    where: livingHQ ? { role: "ADMIN" } : undefined,
+    select: { id: true },
+  });
   if (!userExists) {
     // Proceed to new onboarding to create first admin user
     return {
@@ -96,6 +103,13 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
           process.env.AUTHENTIK_ISSUER
         ),
       isOutlookLoginEnabled: false,
+      isLivingHQLoginEnabled: livingHQ,
+      livingHQWorkspace: (() => {
+        const saved = String(req.cookies?.[WORKSPACE_COOKIE] ?? "");
+        return WORKSPACE_KEY.test(saved) ? saved : "";
+      })(),
+      livingHQError: query.livinghq_error === "workspace" ? "workspace" : null,
+      showAdminLogin: !livingHQ || query.admin === "1" || !!totpEmail,
       totpEmail,
     },
   };

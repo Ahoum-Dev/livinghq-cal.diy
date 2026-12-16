@@ -1347,3 +1347,129 @@ describe("Azure AD JWT callback", () => {
     });
   });
 });
+
+describe("LivingHQ sign-in", () => {
+  const crypto = require("node:crypto") as typeof import("node:crypto");
+  const keys = crypto.generateKeyPairSync("ed25519");
+  const saved = { ...process.env };
+  let mod: typeof import("./next-auth-options");
+  let verifyPassword: any;
+
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const launchPass = (over: Record<string, unknown> = {}) => {
+    const now = Math.floor(Date.now() / 1000);
+    const head = `${b64({ alg: "EdDSA", kid: "neos" })}.${b64({
+      iss: "neos",
+      aud: "livinghq-calendar/launch",
+      iat: now,
+      exp: now + 60,
+      jti: crypto.randomUUID(),
+      email: "ravi@example.com",
+      name: "Ravi",
+      person: "p-1",
+      org: { id: "org-1", key: "neos" },
+      ...over,
+    })}`;
+    return `${head}.${crypto.sign(null, Buffer.from(head), keys.privateKey).toString("base64url")}`;
+  };
+  const fakeDb = () => {
+    const tokens = new Set<string>();
+    return {
+      user: {
+        findFirst: vi.fn().mockResolvedValue({ id: 7, username: "u23456789a", locked: false }),
+        create: vi.fn(),
+        update: vi.fn(),
+      },
+      livingHQMembership: { count: vi.fn().mockResolvedValue(1), upsert: vi.fn(), updateMany: vi.fn() },
+      verificationToken: {
+        create: vi.fn(async (args: any) => {
+          if (tokens.has(args.data.token)) throw new Error("unique");
+          tokens.add(args.data.token);
+        }),
+      },
+    };
+  };
+  const user = (over: Record<string, unknown> = {}) => ({
+    id: 7,
+    email: "ravi@example.com",
+    name: "Ravi",
+    username: "u23456789a",
+    role: UserPermissionRole.USER,
+    locked: false,
+    identityProvider: IdentityProvider.AUTHENTIK,
+    twoFactorEnabled: false,
+    password: null,
+    allProfiles: [{ id: 1, upId: "usr_7", username: "u23456789a" }],
+    teams: [],
+    ...over,
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockFindByEmailAndIncludeProfilesAndPassword.mockReset();
+    process.env.LIVINGHQ_LOGIN_ENABLED = "true";
+    process.env.LIVINGHQ_ADMIN_EMAIL = "boss@example.com";
+    process.env.LIVINGHQ_SERVERS = JSON.stringify([
+      {
+        id: "neos",
+        api: "https://app.livinghq.org",
+        console: "https://app.livinghq.org",
+        publicKey: keys.publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+      },
+    ]);
+    verifyPassword = (await import("./verifyPassword")).verifyPassword;
+    mod = await import("./next-auth-options");
+  });
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  it("the password form refuses everyone but the break-glass admin, before looking anyone up", async () => {
+    await expect(mod.authorizeCredentials({ email: "ravi@example.com", password: "x" } as any)).rejects.toThrow(
+      ErrorCode.IncorrectEmailPassword
+    );
+    expect(mockFindByEmailAndIncludeProfilesAndPassword).not.toHaveBeenCalled();
+  });
+
+  it("the break-glass admin can still use the password form", async () => {
+    mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(
+      user({ email: "boss@example.com", identityProvider: IdentityProvider.CAL, password: { hash: "h" } })
+    );
+    verifyPassword.mockResolvedValue(true);
+    const result = await mod.authorizeCredentials({ email: "Boss@Example.com", password: "x" } as any);
+    expect(result?.email).toBe("boss@example.com");
+  });
+
+  it("a launch pass signs the person in, once", async () => {
+    const db = fakeDb();
+    mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(user());
+    const token = launchPass();
+    const result = await mod.authorizeLivingHQ({ token }, db as any);
+    expect(result).toMatchObject({ id: 7, email: "ravi@example.com", role: UserPermissionRole.USER });
+    expect(db.livingHQMembership.upsert).toHaveBeenCalled();
+    await expect(mod.authorizeLivingHQ({ token }, db as any)).rejects.toThrow(ErrorCode.IncorrectEmailPassword);
+  });
+
+  it("an admin arriving by LivingHQ is an ordinary user (admin needs the password + 2FA login)", async () => {
+    mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(user({ role: UserPermissionRole.ADMIN }));
+    const result = await mod.authorizeLivingHQ({ token: launchPass() }, fakeDb() as any);
+    expect(result?.role).toBe(UserPermissionRole.USER);
+  });
+
+  it("a locked account cannot sign in", async () => {
+    mockFindByEmailAndIncludeProfilesAndPassword.mockResolvedValue(user({ locked: true }));
+    await expect(mod.authorizeLivingHQ({ token: launchPass() }, fakeDb() as any)).rejects.toThrow(
+      ErrorCode.UserAccountLocked
+    );
+  });
+
+  it("a forged or members pass does not sign anyone in", async () => {
+    await expect(
+      mod.authorizeLivingHQ({ token: launchPass({ aud: "livinghq-calendar/members" }) }, fakeDb() as any)
+    ).rejects.toThrow(ErrorCode.IncorrectEmailPassword);
+    const [h, p] = launchPass().split(".");
+    await expect(mod.authorizeLivingHQ({ token: `${h}.${p}.AAAA` }, fakeDb() as any)).rejects.toThrow(
+      ErrorCode.IncorrectEmailPassword
+    );
+  });
+});
