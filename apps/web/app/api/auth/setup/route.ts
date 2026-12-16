@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import z from "zod";
 
+import { livingHQConfig } from "@calcom/features/auth/lib/livinghq";
 import { hashPassword } from "@calcom/lib/auth/hashPassword";
 import { isPasswordValid } from "@calcom/lib/auth/isPasswordValid";
 import { emailRegex } from "@calcom/lib/emailSchema";
@@ -26,7 +27,10 @@ const querySchema = z.object({
 });
 
 async function handler(req: NextRequest) {
-  const userCount = await prisma.user.count();
+  const livingHQ = livingHQConfig();
+  // LivingHQ: accounts come from Console → People, so setup stays open until there is an
+  // admin, and only for the one break-glass admin email.
+  const userCount = await prisma.user.count(livingHQ.enabled ? { where: { role: "ADMIN" } } : undefined);
   if (userCount !== 0) {
     throw new HttpError({ statusCode: 400, message: "No setup needed." });
   }
@@ -41,6 +45,29 @@ async function handler(req: NextRequest) {
   const userEmail = parsedQuery.data.email_address.toLowerCase();
 
   const hashedPassword = await hashPassword(parsedQuery.data.password);
+
+  if (livingHQ.enabled) {
+    if (!livingHQ.adminEmail || userEmail !== livingHQ.adminEmail) {
+      throw new HttpError({ statusCode: 403, message: "Only the LivingHQ admin email can be set up here." });
+    }
+    // Already here from Console → People: that account becomes the admin (its booking
+    // link stays), signing in with a password instead of LivingHQ for admin work.
+    const existing = await prisma.user.findFirst({ where: { email: userEmail }, select: { id: true } });
+    if (existing) {
+      await prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          password: { upsert: { create: { hash: hashedPassword }, update: { hash: hashedPassword } } },
+          role: "ADMIN",
+          name: parsedQuery.data.full_name,
+          emailVerified: new Date(),
+          identityProvider: IdentityProvider.CAL,
+          locked: false,
+        },
+      });
+      return NextResponse.json({ message: "First admin user created successfully." });
+    }
+  }
 
   await prisma.user.create({
     data: {

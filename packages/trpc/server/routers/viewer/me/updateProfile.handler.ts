@@ -65,7 +65,21 @@ export const updateProfileHandler = async ({ ctx, input }: UpdateProfileOptions)
     throw new TRPCError({ code: "BAD_REQUEST", message: t(layoutError) });
   }
 
-  if (input.username && !user.organizationId) {
+  // LivingHQ accounts: the booking link is the id given when the account was made, and
+  // the email is the one in LivingHQ (it is how the account is found again) — both fixed.
+  const livingHQManaged = (await prisma.livingHQMembership.count({ where: { userId: user.id } })) > 0;
+  if (livingHQManaged) {
+    if (input.username && slugify(input.username) !== user.username) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Your booking link is set by LivingHQ and cannot be changed." });
+    }
+    if (input.email && input.email.toLowerCase() !== user.email.toLowerCase()) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Your email comes from LivingHQ; change it there." });
+    }
+    delete data.username;
+    delete data.email;
+  }
+
+  if (input.username && !user.organizationId && !livingHQManaged) {
     const username = slugify(input.username);
     // Only validate if we're changing usernames
     if (username !== user.username) {

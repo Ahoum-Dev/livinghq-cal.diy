@@ -1,5 +1,6 @@
 import process from "node:process";
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
+import { isLivingHQLoginEnabled } from "@calcom/features/auth/lib/livinghq";
 import prisma from "@calcom/prisma";
 import { UserPermissionRole } from "@calcom/prisma/enums";
 import type { GetServerSidePropsContext } from "next";
@@ -7,7 +8,8 @@ import type { GetServerSidePropsContext } from "next";
 export async function getServerSideProps(context: GetServerSidePropsContext) {
   const { req } = context;
 
-  const userCount = await prisma.user.count();
+  // With LivingHQ sign-in, accounts arrive from Console → People: setup is about the admin.
+  const userCount = await prisma.user.count(isLivingHQLoginEnabled() ? { where: { role: "ADMIN" } } : undefined);
 
   const session = await getServerSession({ req });
 

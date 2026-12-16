@@ -475,6 +475,7 @@ model User {
 
   // Used to lock the user account
   locked                         Boolean                       @default(false)
+  livingHQMemberships            LivingHQMembership[]
   platformOAuthClients           PlatformOAuthClient[]
   AccessToken                    AccessToken[]
   RefreshToken                   RefreshToken[]
@@ -2849,4 +2850,24 @@ model AttributeSyncFieldMapping {
 
   @@unique([integrationAttributeSyncId, attributeId])
   @@index([integrationAttributeSyncId])
+}
+
+/// LivingHQ: one row per organisation an account belongs to (packages/features/auth/lib/livinghq.ts).
+/// The account is locked when every row is removed; bookings are kept.
+model LivingHQMembership {
+  id        Int       @id @default(autoincrement())
+  /// Which LivingHQ server (control plane) the organisation lives on, e.g. "neos".
+  server    String
+  orgId     String
+  orgKey    String
+  orgName   String?
+  personId  String
+  userId    Int
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  removedAt DateTime?
+
+  @@unique([server, orgId, userId])
+  @@index([userId])
 }
