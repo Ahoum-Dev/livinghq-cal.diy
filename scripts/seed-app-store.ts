@@ -51,7 +51,9 @@ async function createApp(
 
     // Only enable apps if they have valid keys (or don't require keys)
     const keysToValidate = (keys ?? foundApp?.keys) as Prisma.JsonValue | undefined;
-    const enabled = shouldEnableApp(dirName, keysToValidate);
+    // LivingHQ: nothing here is sold or paid for, so payment apps (Stripe, PayPal, …) stay off.
+    const isPaymentApp = (categories as string[] | undefined)?.includes("payment") ?? false;
+    const enabled = !isPaymentApp && shouldEnableApp(dirName, keysToValidate);
     const data = {
       slug,
       dirName,

@@ -54,6 +54,10 @@ typed into Coolify wins over the file.
 its `CALENDAR_SIGNING_KEY` belongs to. Each control plane also needs
 `CALCOM_URL=https://calendar.livinghq.org`.
 
+The app is started by `turbo run start`, which passes on only the variables listed in
+`turbo.json` → `globalEnv`. A new runtime variable must be added there too, or the app never
+sees it (the `LIVINGHQ_*` ones are listed, and a test checks they stay listed).
+
 For booking emails set `EMAIL_FROM` and `EMAIL_SERVER_*`. For Google Calendar connections
 set `GOOGLE_API_CREDENTIALS` (Google OAuth client with Cal.diy's callback URL).
 

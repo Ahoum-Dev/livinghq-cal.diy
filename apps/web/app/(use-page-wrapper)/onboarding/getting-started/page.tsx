@@ -1,12 +1,9 @@
 import { getServerSession } from "@calcom/features/auth/lib/getServerSession";
-import { MembershipRepository } from "@calcom/features/membership/repositories/MembershipRepository";
 import { APP_NAME } from "@calcom/lib/constants";
 import { buildLegacyRequest } from "@lib/buildLegacyCtx";
 import { _generateMetadata } from "app/_utils";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-
-import { OnboardingView } from "~/onboarding/getting-started/onboarding-view";
 
 export const generateMetadata = async () => {
   return await _generateMetadata(
@@ -25,18 +22,9 @@ const ServerPage = async () => {
     return redirect("/auth/login");
   }
 
-  // If user has any team membership (pending or accepted), redirect them directly to personal onboarding
-  // This handles the case where users sign up with an invite token (membership is auto-accepted)
-  const hasTeamMembership = await MembershipRepository.hasAnyTeamMembershipByUserId({
-    userId: session.user.id,
-  });
-  if (hasTeamMembership) {
-    return redirect("/onboarding/personal/settings");
-  }
-
-  const userEmail = session.user.email || "";
-
-  return <OnboardingView userEmail={userEmail} />;
+  // Self-hosted for LivingHQ: no paid plans and no team/organisation sign-up, so the plan
+  // picker (with its prices) is skipped and everyone goes straight to their own details.
+  return redirect("/onboarding/personal/settings");
 };
 
 export default ServerPage;

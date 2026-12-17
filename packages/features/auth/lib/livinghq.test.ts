@@ -1,4 +1,6 @@
 import { generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -104,7 +106,8 @@ describe("LivingHQ passes", () => {
 
 /** An in-memory stand-in for the three tables. */
 function fakeDb() {
-  const users: { id: number; username: string | null; email: string; locked: boolean; name?: string }[] = [];
+  const users: { id: number; username: string | null; email: string; locked: boolean; name?: string; completedOnboarding?: boolean }[] = [];
+  const eventTypes: { title: string; slug: string; length: number; owner: unknown; users: unknown }[] = [];
   const rows: { server: string; orgId: string; userId: number; orgKey: string; personId: string; removedAt: Date | null }[] = [];
   const tokens = new Set<string>();
   const matches = (where: Record<string, unknown>) => (r: Record<string, unknown>) =>
@@ -114,7 +117,7 @@ function fakeDb() {
       findFirst: async (args: any) => {
         const w = args.where;
         const u = w.username ? users.find((x) => x.username === w.username) : users.find((x) => x.email === w.email.equals);
-        return u ? { id: u.id, username: u.username, locked: u.locked } : null;
+        return u ? { id: u.id, username: u.username, locked: u.locked, completedOnboarding: u.completedOnboarding ?? false } : null;
       },
       create: async (args: any) => {
         const u = { id: users.length + 1, locked: false, ...args.data };
@@ -143,8 +146,13 @@ function fakeDb() {
         tokens.add(args.data.token);
       },
     },
+    eventType: {
+      create: async (args: any) => {
+        eventTypes.push(args.data);
+      },
+    },
   };
-  return { db, users, rows };
+  return { db, users, rows, eventTypes };
 }
 
 const member = (over: Record<string, string> = {}) => ({
@@ -164,6 +172,39 @@ describe("LivingHQ accounts", () => {
     expect(r.created).toBe(true);
     expect(r.username).toMatch(/^u[2-9a-hjkmnp-z]{9}$/);
     expect(users[0]).toMatchObject({ email: "ravi@example.com", name: "Ravi Kumar", identityProvider: "AUTHENTIK" });
+  });
+
+  it("a new account skips Cal.diy's setup wizard and starts with the 15 and 30 min event types", async () => {
+    const { db, users, eventTypes } = fakeDb();
+    const r = await upsertMember(db, member());
+    expect(users[0]!.completedOnboarding).toBe(true);
+    expect(eventTypes.map((e) => [e.slug, e.length])).toEqual([["15min", 15], ["30min", 30]]);
+    expect(eventTypes[0]).toMatchObject({ owner: { connect: { id: r.userId } }, users: { connect: { id: r.userId } } });
+    await upsertMember(db, member({ server: "fruitbowl", orgId: "org-9" }));
+    expect(eventTypes).toHaveLength(2); // a second organisation adds no more
+  });
+
+  it("an account made before LivingHQ is marked set up when it joins", async () => {
+    const { db, users } = fakeDb();
+    users.push({ id: 1, username: "yash01", email: "ravi@example.com", locked: false, completedOnboarding: false });
+    const r = await upsertMember(db, member());
+    expect(r).toMatchObject({ userId: 1, username: "yash01", created: false });
+    expect(users[0]!.completedOnboarding).toBe(true);
+  });
+
+  it("a failed event type does not stop the account", async () => {
+    const { db, users } = fakeDb();
+    db.eventType.create = async () => {
+      throw new Error("db down");
+    };
+    const err = console.error;
+    console.error = () => {};
+    try {
+      expect((await upsertMember(db, member())).created).toBe(true);
+    } finally {
+      console.error = err;
+    }
+    expect(users).toHaveLength(1);
   });
 
   it("two people with the same name get different ids", async () => {
@@ -265,5 +306,18 @@ describe("Continue with LivingHQ: which server hosts a workspace", () => {
       return { ok: true } as Response;
     }) as unknown as typeof fetch;
     expect((await serverForWorkspace("fruitbowl", cfg, fetcher))?.id).toBe("fruitbowl");
+  });
+});
+
+describe("LivingHQ settings reach the running app", () => {
+  // `turbo run start` hands the app only the variables listed in turbo.json globalEnv;
+  // an unlisted one is dropped and LivingHQ sign-in silently stays off.
+  it("lists every LIVINGHQ_ variable the code reads in turbo.json globalEnv", () => {
+    const root = join(__dirname, "../../../..");
+    const globalEnv: string[] = JSON.parse(readFileSync(join(root, "turbo.json"), "utf8")).globalEnv;
+    const code = readFileSync(join(__dirname, "livinghq.ts"), "utf8");
+    const used = [...new Set(code.match(/LIVINGHQ_[A-Z_]+/g) ?? [])];
+    expect(used.sort()).toEqual(["LIVINGHQ_ADMIN_EMAIL", "LIVINGHQ_LOGIN_ENABLED", "LIVINGHQ_SERVERS"]);
+    for (const name of used) expect(globalEnv).toContain(name);
   });
 });
