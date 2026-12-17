@@ -27,6 +27,21 @@ key, and Calendar holds their public keys in `LIVINGHQ_SERVERS`.
 - A new organisation on an existing server needs nothing here. A new **server** needs one
   more entry in `LIVINGHQ_SERVERS`.
 
+## Their meetings in the Office and the extension
+
+Everyone connects their own calendars **here**, in Settings → Calendars (Google, Outlook,
+Apple, CalDAV, ICS). A control plane then reads one person's agenda back with a pass of
+its own (`POST /api/livinghq/agenda`, audience `livinghq-calendar/agenda`), so the Office's
+Calendar panel, the browser extension's Meetings tab and Calendar itself all show the same
+meetings. The reply is that person's bookings here plus the events of the calendars they
+connected — titles included, because the only reader is the owner, in their own office.
+
+It answers 404 unless the asking server still has that person in that organisation, so no
+server ever reads another's people. It is read-only: nothing is written back.
+
+Google and Outlook need their keys set first (see the variables below); Apple, CalDAV and
+ICS need nothing — people add those themselves.
+
 ## Coolify
 
 Git-based Application from `Ahoum-Dev/livinghq-cal.diy`, branch `main`, build pack
