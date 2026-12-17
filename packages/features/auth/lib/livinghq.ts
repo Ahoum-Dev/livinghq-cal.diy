@@ -145,7 +145,7 @@ export function verifyPass(token: string, audience: string, cfg: LivingHQConfig 
 /** What this module needs of Prisma (kept narrow so tests can fake it). */
 export interface LivingHQDb {
   user: {
-    findFirst(args: unknown): Promise<{ id: number; username: string | null; locked: boolean } | null>;
+    findFirst(args: unknown): Promise<{ id: number; username: string | null; locked: boolean; completedOnboarding?: boolean } | null>;
     create(args: unknown): Promise<{ id: number; username: string | null }>;
     update(args: unknown): Promise<unknown>;
   };
@@ -155,7 +155,14 @@ export interface LivingHQDb {
     updateMany(args: unknown): Promise<{ count: number }>;
   };
   verificationToken: { create(args: unknown): Promise<unknown> };
+  eventType: { create(args: unknown): Promise<unknown> };
 }
+
+/** What a new LivingHQ account starts with: Cal.diy's own wizard would have made these. */
+export const STARTER_EVENT_TYPES = [
+  { title: "15 min meeting", slug: "15min", length: 15 },
+  { title: "30 min meeting", slug: "30min", length: 30 },
+] as const;
 
 const ID_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"; // no 0/1/i/l/o
 /** A booking id: "u" + 9 characters, ~45 bits. Checked against the database before use. */
@@ -188,7 +195,7 @@ export interface MemberInput {
 const findByEmail = (db: LivingHQDb, email: string) =>
   db.user.findFirst({
     where: { email: { equals: email.toLowerCase(), mode: "insensitive" } },
-    select: { id: true, username: true, locked: true },
+    select: { id: true, username: true, locked: true, completedOnboarding: true },
   });
 
 /**
@@ -212,11 +219,25 @@ export async function upsertMember(db: LivingHQDb, m: MemberInput, rand?: (n: nu
         identityProvider: "AUTHENTIK",
         creationSource: "WEBAPP",
         locale: "en",
+        // Name, email and booking link all come from LivingHQ: no setup wizard to walk through.
+        completedOnboarding: true,
       },
       select: { id: true, username: true },
     });
-    user = { id: made.id, username: made.username, locked: false };
+    user = { id: made.id, username: made.username, locked: false, completedOnboarding: true };
     created = true;
+    const owner = { connect: { id: made.id } };
+    for (const et of STARTER_EVENT_TYPES) {
+      try {
+        await db.eventType.create({ data: { ...et, owner, users: owner } });
+      } catch (err) {
+        // The account is what matters; the person can still add event types themselves.
+        console.error(`LivingHQ: could not add the ${et.slug} event type for user ${made.id}`, err);
+      }
+    }
+  } else if (user.completedOnboarding === false) {
+    // An account made before LivingHQ: its wizard would ask for a booking link it may not change.
+    await db.user.update({ where: { id: user.id }, data: { completedOnboarding: true } });
   }
   let unlocked = false;
   if (user.locked) {
