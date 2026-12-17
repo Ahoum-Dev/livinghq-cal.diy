@@ -39,6 +39,9 @@ services:
       LIVINGHQ_ADMIN_EMAIL: ${LIVINGHQ_ADMIN_EMAIL:?}
       AUTHENTIK_LOGIN_ENABLED: "false"
       GOOGLE_API_CREDENTIALS: ${GOOGLE_API_CREDENTIALS:-}
+      # Outlook / Office 365, so people can connect those calendars too.
+      MS_GRAPH_CLIENT_ID: ${MS_GRAPH_CLIENT_ID:-}
+      MS_GRAPH_CLIENT_SECRET: ${MS_GRAPH_CLIENT_SECRET:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Cal.diy}
       EMAIL_SERVER_HOST: ${EMAIL_SERVER_HOST:-}
